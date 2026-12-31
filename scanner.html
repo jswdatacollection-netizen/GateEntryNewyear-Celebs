@@ -8,19 +8,30 @@ h2{font-size:1rem;color:#12355b;margin:0 0 6px}section{background:#fff;border-ra
 button,input,select{font:inherit;padding:11px;border-radius:8px;border:1px solid #b8c4d2;max-width:100%}
 button{background:#12355b;color:#fff;border:0;cursor:pointer}button.off{background:#c9d3e0;color:#12355b}
 .bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}input[type=text],input[type=password]{flex:1;min-width:0;width:100%}
-video{width:100%;max-height:38vh;object-fit:cover;border-radius:10px;background:#000;margin-top:8px}
+video{width:100%;height:62vh;object-fit:cover;display:block;border-radius:10px;background:#000;margin-top:8px}
 #result{margin-top:10px;padding:18px;border-radius:10px;background:#eef2f7;font-size:1.2rem;font-weight:700;text-align:center;white-space:pre-line}
 #result.wait{background:#fbbc04;color:#1c2733}#allow{flex:1;background:#137333;font-size:1.3rem;font-weight:700;padding:16px}#result.ok{background:#137333;color:#fff}#result.bad{background:#b00020;color:#fff}
 canvas.pass{width:100%;border:1px solid #b8c4d2;margin-top:6px}
-.note{font-size:.85rem;color:#5a6776}[hidden]{display:none!important}
+#panel{position:sticky;bottom:0;background:#fff;padding-bottom:8px}.note{font-size:.85rem;color:#5a6776}[hidden]{display:none!important}
 @media print{body{background:#fff}main>:not(#passTab),#passTab>section:first-child,.pass-bar{display:none!important}.one{break-after:page}canvas.pass{border:0;max-height:95vh;width:auto;max-width:100%}}
+/* phone layout: whole screen, no side margins */
+main{max-width:520px;height:100vh;height:100dvh;padding:6px;display:flex;flex-direction:column}
+h1{padding:10px;text-align:center;flex:none}
+main>section{margin-top:6px;padding:8px;flex:none}
+main>section:first-of-type{flex:1;display:flex;flex-direction:column;min-height:0}
+video{flex:1;height:auto;max-height:none;min-height:180px;margin-top:6px}
+.bar{margin-top:6px;flex:none}#gate,#start{flex:1;font-weight:700}
+input,select,button{font-size:16px;min-height:46px}
+#panel{position:static;padding:0;flex:none}#result{margin-top:6px;padding:12px;overflow-wrap:anywhere}
+#allow{min-height:62px}#count{margin:0;text-align:center}.note{display:none}
+section:has(#ask:not([hidden])) .bar:has(#code){display:none}
 </style></head><body><main>
 <h1>New Year 2027 - Gate Scanner</h1>
 <section><div class="bar" style="margin-top:0"><select id="gate"><option value="">Select your phone</option><option>Phone 1</option><option>Phone 2</option><option>Phone 3</option></select></div><video id="v" playsinline muted></video>
-<div class="bar"><button id="start">Start camera</button></div>
+<div class="bar"><button id="start">Start camera</button><button id="torch" class="off" hidden>Torch ON / OFF</button></div>
 <div class="bar"><input type="text" id="code" placeholder="Or type the code on the pass"><button id="go">Check</button></div>
-<div id="result" role="alert">Ready to scan</div>
-<div class="bar" id="ask" hidden><button id="allow">Allow entry</button><button id="skip" class="off">Cancel</button></div></section>
+<div id="panel"><div id="result" role="alert">Ready to scan</div>
+<div class="bar" id="ask" hidden><button id="allow">Allow entry</button><button id="skip" class="off">Cancel</button></div></div></section>
 <section><h2 id="count">Entered: -</h2><p class="note">All 3 phones save into the same Google Sheet. Tab "Entries" is the record.</p></section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
@@ -43,15 +54,18 @@ function ready(){box("","Ready to scan")}
 function later(ms){timer=setTimeout(ready,ms)}
 function show(ok,t){box(ok?"ok":"bad",t);beep(ok);later(ok?2000:4000)}
 async function send(q){
-  const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);
   try{
     const r=await fetch(SHEET_URL+"?"+new URLSearchParams(q),{signal:c.signal,cache:"no-store"});
     const j=await r.json();if(!j.status)throw 0;
     $("count").textContent="Entered: "+j.count;return j;
   }finally{clearTimeout(t)}
 }
+let flushing=false;
 async function flush(){
-  while(queue.length){try{await send(queue[0])}catch(e){return}queue.shift();save("sc_queue",queue)}
+  if(flushing)return;flushing=true;
+  while(queue.length){try{await send(queue[0])}catch(e){break}queue.shift();save("sc_queue",queue)}
+  flushing=false;
 }
 function used(who,j){show(false,"ALERT: ALREADY SCANNED\n"+who+"\n"+j.time+"\nby "+j.by)}
 async function check(raw){
@@ -65,13 +79,13 @@ async function check(raw){
     if(!ok){show(false,"ALERT: NOT REGISTERED\n"+c);send({action:"bad",gate,code:c}).catch(()=>{});return true}
     const who=id+" - "+rel,q={id,rel,gate,code:c};
     box("","Checking...");
-    await flush();
+    if(queue.some(x=>x.id===id&&x.rel===rel)){show(false,"ALERT: ALREADY SCANNED\n"+who+"\non this phone");return true}
+    flush();
     try{
       const j=await send({action:"check",...q});
       if(j.status==="used"){used(who,j);return true}
       box("wait","VALID PASS\n"+who);
     }catch(e){
-      if(queue.some(x=>x.id===id&&x.rel===rel)){show(false,"ALERT: ALREADY SCANNED\n"+who+"\non this phone");return true}
       box("wait","NO INTERNET - NOT CHECKED\n"+who);
     }
     pending={who,q};$("ask").hidden=false;beep(true);
@@ -92,19 +106,35 @@ $("allow").onclick=async()=>{
 $("skip").onclick=()=>{last="";ready()};
 $("go").onclick=()=>{check($("code").value);$("code").value=""};
 $("start").onclick=async()=>{
-  if(typeof jsQR!=="function"){show(false,"Scanner library did not load. Check internet.");return}
   const v=$("v");
-  try{v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});await v.play()}
+  try{v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment",width:{ideal:1280},height:{ideal:720}}});await v.play()}
   catch(e){show(false,"Camera not available. Open the web link in Safari or Chrome and allow camera.");return}
-  $("start").disabled=true;
-  const cv=document.createElement("canvas"),x=cv.getContext("2d",{willReadFrequently:true});
-  (function tick(){
-    if(v.videoWidth){
-      cv.width=v.videoWidth;cv.height=v.videoHeight;x.drawImage(v,0,0);
-      const r=jsQR(x.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height);
-      if(r&&r.data){const now=Date.now();if(!busy&&$("gate").value){if(r.data!==last||now-lastAt>3000)check(r.data);last=r.data;lastAt=now}}
-    }
-    setTimeout(tick,150);
+  $("start").hidden=true;
+  const track=v.srcObject.getVideoTracks()[0],can=track.getCapabilities?track.getCapabilities():{};
+  if(can.focusMode&&can.focusMode.includes("continuous"))track.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(()=>{});
+  if(can.torch){let on=false;$("torch").hidden=false;$("torch").onclick=()=>{on=!on;track.applyConstraints({advanced:[{torch:on}]}).catch(()=>{})}}
+  let native=null;
+  try{if("BarcodeDetector" in window&&(await BarcodeDetector.getSupportedFormats()).includes("qr_code"))native=new BarcodeDetector({formats:["qr_code"]})}catch(e){}
+  const cv=document.createElement("canvas"),x=cv.getContext("2d",{willReadFrequently:true});let n=0;
+  async function read1(){
+    if(native){try{const f=await native.detect(v);if(f.length)return f[0].rawValue}catch(e){native=null}}
+    if(typeof jsQR!=="function"||(native&&n%5))return "";
+    const W=v.videoWidth,H=v.videoHeight,full=n%3===0;
+    const sw=full?W:Math.round(Math.min(W,H)*.75),sh=full?H:sw,k=Math.min(1,640/Math.max(sw,sh));
+    cv.width=Math.round(sw*k);cv.height=Math.round(sh*k);
+    x.drawImage(v,(W-sw)/2,(H-sh)/2,sw,sh,0,0,cv.width,cv.height);
+    const r=jsQR(x.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height,{inversionAttempts:"dontInvert"});
+    return r?r.data:"";
+  }
+  (async function tick(){
+    n++;
+    try{
+      if(v.videoWidth&&!busy&&$("gate").value){
+        const d=await read1();
+        if(d){const now=Date.now();if(d!==last||now-lastAt>3000)check(d);last=d;lastAt=now}
+      }
+    }catch(e){}
+    setTimeout(tick,60);
   })();
 };
 $("gate").value=read("sc_gate","");
